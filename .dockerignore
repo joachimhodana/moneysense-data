@@ -1,0 +1,21 @@
+.git
+**/.DS_Store
+**/node_modules
+**/dist
+**/build
+**/.turbo
+**/.next
+**/coverage
+
+# Go build outputs
+**/*.exe
+**/*.out
+**/*.test
+**/bin
+**/tmp
+
+# recordings / logs
+**/*.jsonl
+**/*.jsonl.gz
+**/logs
+**/recordings
