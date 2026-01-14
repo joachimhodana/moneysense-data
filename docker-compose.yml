@@ -1,0 +1,194 @@
+version: '3.8'
+
+name: moneysense-data
+
+networks:
+  platform:
+    driver: bridge
+
+volumes:
+  redpanda_data:
+  clickhouse_data:
+  minio_data:
+  metabase_data:
+
+services:
+  redpanda:
+    image: redpandadata/redpanda:v24.3.5
+    container_name: moneysense-redpanda
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - ${REDPANDA_SMP:-2}
+      - --memory
+      - ${REDPANDA_MEMORY:-1G}
+      - --reserve-memory=0M
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda:9092
+      - --rpc-addr=0.0.0.0:33145
+      - --advertise-rpc-addr=redpanda:33145
+      - --admin-addr=0.0.0.0:9644
+      - --set=redpanda.enable_idempotence=true
+    ports:
+      - "9092:9092"
+      - "9644:9644"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9644/v1/status/ready | grep -q true"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [platform]
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8.6.70-alpine
+    container_name: moneysense-clickhouse
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    environment:
+      CLICKHOUSE_DB: polymarket
+      CLICKHOUSE_USER: app
+      CLICKHOUSE_PASSWORD: app_password_change_me
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./infra/clickhouse/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8123/ping | grep -q Ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    networks: [platform]
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+
+  minio:
+    image: minio/minio:RELEASE.2025-01-20T00-00-00Z
+    container_name: moneysense-minio
+    command: server --console-address ":9001" /data
+    ports:
+      - "9001:9001"
+      - "9002:9000"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin_change_me
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/ready || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    networks: [platform]
+
+  minio-init:
+    image: minio/mc:RELEASE.2025-01-17T00-00-00Z
+    container_name: moneysense-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 minioadmin minioadmin_change_me &&
+      mc mb -p local/lakehouse || true &&
+      echo 'MinIO ready';
+      "
+    restart: "no"
+    networks: [platform]
+
+  metabase:
+    image: metabase/metabase:v0.50.26
+    container_name: moneysense-metabase
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    ports:
+      - "3005:3000"
+    environment:
+      MB_DB_TYPE: h2
+      MB_DB_FILE: /metabase-data/metabase.db
+      MB_ANON_TRACKING_ENABLED: "false"
+    volumes:
+      - metabase_data:/metabase-data
+    restart: unless-stopped
+    networks: [platform]
+
+  scraper:
+    build:
+      context: ./apps/scraper
+      dockerfile: Dockerfile
+    container_name: moneysense-scraper
+    profiles: ["apps"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    volumes:
+      - ./recordings:/data
+    environment:
+      SINK_MODE: ${SINK_MODE:-kafka}
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-moneysense-market-events}
+      OUTPUT_DIR: ${OUTPUT_DIR:-/data}
+      MARKETS: ${MARKETS:-sol-updown-15m,btc-updown-15m}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      LOG_FILE: ${LOG_FILE:-}
+    restart: unless-stopped
+    networks: [platform]
+    stop_grace_period: 30s
+
+
+  consumer:
+    build:
+      context: ./apps/consumer
+      dockerfile: Dockerfile
+    container_name: moneysense-consumer
+    profiles: ["apps"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_TOPIC: polymarket.events
+      CLICKHOUSE_HTTP: http://clickhouse:8123
+      CLICKHOUSE_DB: polymarket
+      CLICKHOUSE_USER: app
+      CLICKHOUSE_PASSWORD: app_password_change_me
+    restart: unless-stopped
+    networks: [platform]
+
+  archivist:
+    build:
+      context: ./apps/archivist
+      dockerfile: Dockerfile
+    container_name: moneysense-archivist
+    profiles: ["apps"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_TOPIC: polymarket.events
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin_change_me
+      S3_BUCKET: lakehouse
+      S3_REGION: us-east-1
+    restart: unless-stopped
+    networks: [platform]
