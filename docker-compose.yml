@@ -136,13 +136,12 @@ services:
     volumes:
       - ./recordings:/data
     environment:
-      SINK_MODE: ${SINK_MODE:-kafka}
+      SINK_MODE: kafka
       KAFKA_BROKERS: redpanda:9092
-      KAFKA_TOPIC: ${KAFKA_TOPIC:-moneysense-market-events}
-      OUTPUT_DIR: ${OUTPUT_DIR:-/data}
-      MARKETS: ${MARKETS:-sol-updown-15m,btc-updown-15m}
-      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
-      LOG_FILE: ${LOG_FILE:-}
+      KAFKA_TOPIC: moneysense.events.raw
+      MARKETS: sol-updown-15m,btc-updown-15m
+      DISCORD_WEBHOOK_URL: 
+      LOG_FILE: logs/scraper.log
     restart: unless-stopped
     networks: [platform]
     stop_grace_period: 30s
