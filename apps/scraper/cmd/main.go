@@ -184,7 +184,7 @@ func recordMarket(ctx context.Context, slugPrefix string, client *gamma.Client, 
 	var currentSlug string
 	var tokenUp, tokenDown string
 	var lastErrorNotification time.Time
-	lastFreezeCheck := time.Time{} // Initialize to zero time
+	lastFreezeCheck := time.Time{}     // Initialize to zero time
 	freezeThreshold := 5 * time.Minute // Consider frozen if no messages for 5 minutes
 
 	// Start freeze detection goroutine
@@ -211,8 +211,8 @@ func recordMarket(ctx context.Context, slugPrefix string, client *gamma.Client, 
 						if time.Since(lastFreezeCheck) > freezeThreshold {
 							lastFreezeCheck = time.Now()
 							if discordClient != nil {
-								_ = discordClient.SendError(slugPrefix, 
-									fmt.Sprintf("No messages received for %v", timeSinceLastMsg.Truncate(time.Second)), 
+								_ = discordClient.SendError(slugPrefix,
+									fmt.Sprintf("No messages received for %v", timeSinceLastMsg.Truncate(time.Second)),
 									"freeze")
 							}
 						}
@@ -325,7 +325,7 @@ func recordMarket(ctx context.Context, slugPrefix string, client *gamma.Client, 
 			if s != nil {
 				_ = s.WSError(sink.WSErrorEvent{
 					Error: err.Error(),
-					Slug:   slug,
+					Slug:  slug,
 				})
 			}
 
