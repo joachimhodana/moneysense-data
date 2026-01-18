@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  lint-and-test:
+    name: ${{ matrix.app-name }} - Lint & Test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app-name: archivist
+            language: python
+            working-directory: apps/archivist
+          - app-name: scraper
+            language: go
+            working-directory: apps/scraper
+          - app-name: consumer
+            language: typescript
+            working-directory: apps/consumer
+          - app-name: monitor
+            language: typescript
+            working-directory: apps/monitor
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python (for archivist)
+        if: matrix.language == 'python'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+          cache-dependency-path: apps/archivist/requirements.txt
+
+      - name: Setup Go (for scraper)
+        if: matrix.language == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.5'
+          cache-dependency-path: apps/scraper/go.sum
+
+      - name: Setup Bun (for TypeScript apps)
+        if: matrix.language == 'typescript'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Python dependencies
+        if: matrix.language == 'python'
+        working-directory: ${{ matrix.working-directory }}
+        run: |
+          pip install -r requirements.txt
+
+      - name: Install Go dependencies
+        if: matrix.language == 'go'
+        working-directory: ${{ matrix.working-directory }}
+        run: |
+          go mod download
+
+      - name: Install Bun dependencies
+        if: matrix.language == 'typescript'
+        working-directory: ${{ matrix.working-directory }}
+        run: |
+          bun install
+
+      - name: Run Ruff linter (Python)
+        if: matrix.language == 'python'
+        working-directory: ${{ matrix.working-directory }}
+        run: |
+          pip install ruff
+          ruff check src/
+          ruff format --check src/
+
+      - name: Run golangci-lint (Go)
+        if: matrix.language == 'go'
+        working-directory: ${{ matrix.working-directory }}
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.57.2
+          $(go env GOPATH)/bin/golangci-lint run
+
+      - name: Run ESLint (TypeScript)
+        if: matrix.language == 'typescript'
+        working-directory: ${{ matrix.working-directory }}
+        run: |
+          bun run lint
+
+      - name: Run Python tests
+        if: matrix.language == 'python'
+        working-directory: ${{ matrix.working-directory }}
+        run: |
+          pip install pytest pytest-cov
+          pytest tests/ --cov=src --cov-report=term-missing
+
+      - name: Run Go tests
+        if: matrix.language == 'go'
+        working-directory: ${{ matrix.working-directory }}
+        run: |
+          go test -v ./...
+
+      - name: Run Bun tests (Consumer)
+        if: matrix.app-name == 'consumer'
+        working-directory: ${{ matrix.working-directory }}
+        run: |
+          bun test
